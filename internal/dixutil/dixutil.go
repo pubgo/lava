@@ -14,28 +14,28 @@ import (
 
 // Provide wraps dix.Provide and prints provider type/name when DI panics.
 func Provide(di *dix.Dix, provider any) {
-	defer reportPanic("provide", provider)
+	defer reportPanic("provide", di, provider)
 	dix.Provide(di, provider)
 }
 
 // Inject wraps dix.Inject and prints target type when DI panics.
 func Inject[T any](di *dix.Dix, target T) T {
-	defer reportPanic("inject", target)
+	defer reportPanic("inject", di, target)
 	return dix.Inject(di, target)
 }
 
-func reportPanic(action string, target any) {
+func reportPanic(action string, di *dix.Dix, target any) {
 	r := recover()
 	if r == nil {
 		return
 	}
 
-	_, _ = fmt.Fprint(os.Stderr, buildDiagnostic(action, target, r))
+	_, _ = fmt.Fprint(os.Stderr, buildDiagnostic(action, di, target, r))
 
 	panic(r)
 }
 
-func buildDiagnostic(action string, target any, panicValue any) string {
+func buildDiagnostic(action string, di *dix.Dix, target any, panicValue any) string {
 	var out bytes.Buffer
 	typ := reflect.TypeOf(target)
 	val := reflect.ValueOf(target)
@@ -52,17 +52,44 @@ func buildDiagnostic(action string, target any, panicValue any) string {
 		if typ.PkgPath() != "" {
 			_, _ = fmt.Fprintf(&out, "  target_pkg: %s\n", typ.PkgPath())
 		}
-		writeBusinessHints(&out, typ, val, panicValue)
+		writeBusinessHints(&out, di, typ, val, panicValue)
 
 		if typ.Kind() == reflect.Func {
 			writeFuncDetails(&out, typ, val)
 		}
 		writeStructDetails(&out, typ, val)
+		writeDependencyGraph(&out, typ)
 	}
 
 	writeCallers(&out)
 	writeBusinessCallers(&out)
+	writeDIProviderGraph(&out, di)
 	return out.String()
+}
+
+func writeDIProviderGraph(out *bytes.Buffer, di *dix.Dix) {
+	if di == nil {
+		return
+	}
+
+	defer func() {
+		_ = recover()
+	}()
+
+	g := di.Graph()
+	if g == nil {
+		return
+	}
+
+	providers := strings.TrimSpace(g.Providers)
+	if providers == "" {
+		return
+	}
+
+	_, _ = fmt.Fprintln(out, "  di_provider_graph_dot:")
+	for _, line := range strings.Split(providers, "\n") {
+		_, _ = fmt.Fprintf(out, "    %s\n", line)
+	}
 }
 
 func writeFuncDetails(out *bytes.Buffer, typ reflect.Type, val reflect.Value) {
@@ -110,7 +137,7 @@ func writeStructDetails(out *bytes.Buffer, typ reflect.Type, val reflect.Value) 
 	}
 }
 
-func writeBusinessHints(out *bytes.Buffer, typ reflect.Type, val reflect.Value, panicValue any) {
+func writeBusinessHints(out *bytes.Buffer, di *dix.Dix, typ reflect.Type, val reflect.Value, panicValue any) {
 	aName := typ.String()
 	if typ.Kind() == reflect.Ptr {
 		aName = typ.Elem().String()
@@ -173,6 +200,8 @@ func writeBusinessHints(out *bytes.Buffer, typ reflect.Type, val reflect.Value, 
 	} else {
 		_, _ = fmt.Fprintf(out, "  likely_failed_dependency: %s %s (reason=%s)\n", best.field, best.typeS, best.reason)
 	}
+	writeLikelyErrorChain(out, aName, best)
+	writeFailureChainFromDI(out, di, aName, best.typeS)
 
 	_, _ = fmt.Fprintln(out, "  b_candidates:")
 	limit := len(candidates)
@@ -218,6 +247,335 @@ func dependencyScore(fieldName, typeName, reason string) int {
 	}
 
 	return score
+}
+
+func writeLikelyErrorChain(out *bytes.Buffer, component string, c struct {
+	field  string
+	typeS  string
+	reason string
+	bizTag string
+	score  int
+}) {
+	_, _ = fmt.Fprintln(out, "  likely_error_chain:")
+	_, _ = fmt.Fprintf(out, "    - %s\n", component)
+	if c.bizTag != "" {
+		_, _ = fmt.Fprintf(out, "    - %s (%s, biz=%s)\n", c.field, c.typeS, c.bizTag)
+	} else {
+		_, _ = fmt.Fprintf(out, "    - %s (%s)\n", c.field, c.typeS)
+	}
+	_, _ = fmt.Fprintf(out, "    - reason: %s\n", c.reason)
+}
+
+func writeFailureChainFromDI(out *bytes.Buffer, di *dix.Dix, aType, bType string) {
+	if di == nil {
+		return
+	}
+
+	defer func() {
+		_ = recover()
+	}()
+
+	g := di.Graph()
+	if g == nil || strings.TrimSpace(g.Providers) == "" {
+		return
+	}
+
+	deps := buildTypeDependencyGraphFromDot(g.Providers)
+	if len(deps) == 0 {
+		return
+	}
+
+	aNode := resolveGraphTypeNode(deps, aType)
+	bNode := resolveGraphTypeNode(deps, bType)
+	if aNode == "" || bNode == "" {
+		return
+	}
+
+	pathAB, ok := findDepPath(deps, aNode, bNode, 8)
+	if !ok {
+		return
+	}
+
+	pathBC := longestDepPathFrom(deps, bNode, 6)
+	rev := reverseCopy(pathBC)
+	if len(rev) > 0 && rev[len(rev)-1] == bNode {
+		rev = rev[:len(rev)-1]
+	}
+
+	chain := append(rev, pathAB...)
+	chain = dedupConsecutive(chain)
+	if len(chain) < 2 {
+		return
+	}
+
+	_, _ = fmt.Fprintln(out, "  failure_chain:")
+	_, _ = fmt.Fprintf(out, "    - %s\n", strings.Join(chain, " -> "))
+}
+
+func buildTypeDependencyGraphFromDot(dot string) map[string][]string {
+	type edge struct{ from, to string }
+	var edges []edge
+
+	for _, line := range strings.Split(dot, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.Contains(line, "->") || !strings.Contains(line, "\"") {
+			continue
+		}
+		parts := strings.Split(line, "\"")
+		if len(parts) < 4 {
+			continue
+		}
+		edges = append(edges, edge{from: parts[1], to: parts[3]})
+	}
+
+	toFuncs := map[string][]string{}
+	fromFuncs := map[string][]string{}
+	for _, e := range edges {
+		if !looksFuncNode(e.from) && looksFuncNode(e.to) {
+			toFuncs[e.to] = appendUniqueString(toFuncs[e.to], e.from)
+		}
+		if looksFuncNode(e.from) && !looksFuncNode(e.to) {
+			fromFuncs[e.from] = appendUniqueString(fromFuncs[e.from], e.to)
+		}
+	}
+
+	deps := map[string][]string{}
+	for fn, inputs := range toFuncs {
+		outs := fromFuncs[fn]
+		for _, out := range outs {
+			for _, in := range inputs {
+				deps[out] = appendUniqueString(deps[out], in)
+			}
+		}
+	}
+
+	for k := range deps {
+		sort.Strings(deps[k])
+	}
+	return deps
+}
+
+func looksFuncNode(s string) bool {
+	if s == "" {
+		return false
+	}
+	if strings.Contains(s, "(") && strings.Contains(s, ")") {
+		return true
+	}
+	return strings.Contains(s, "/") || strings.Contains(s, ":")
+}
+
+func resolveGraphTypeNode(graph map[string][]string, raw string) string {
+	if raw == "" {
+		return ""
+	}
+
+	if _, ok := graph[raw]; ok {
+		return raw
+	}
+
+	norm := normalizeTypeName(raw)
+	for k := range graph {
+		if normalizeTypeName(k) == norm {
+			return k
+		}
+	}
+
+	for k, deps := range graph {
+		for _, d := range deps {
+			if normalizeTypeName(d) == norm {
+				return d
+			}
+		}
+		if normalizeTypeName(k) == norm {
+			return k
+		}
+	}
+	return ""
+}
+
+func normalizeTypeName(s string) string {
+	s = strings.TrimSpace(s)
+	for strings.HasPrefix(s, "*") {
+		s = strings.TrimPrefix(s, "*")
+	}
+	return s
+}
+
+func findDepPath(graph map[string][]string, start, target string, maxDepth int) ([]string, bool) {
+	if start == "" || target == "" {
+		return nil, false
+	}
+	if normalizeTypeName(start) == normalizeTypeName(target) {
+		return []string{start}, true
+	}
+
+	visited := map[string]bool{}
+	var dfs func(cur string, depth int) ([]string, bool)
+	dfs = func(cur string, depth int) ([]string, bool) {
+		if depth > maxDepth {
+			return nil, false
+		}
+		visited[cur] = true
+		for _, nxt := range graph[cur] {
+			if normalizeTypeName(nxt) == normalizeTypeName(target) {
+				return []string{cur, nxt}, true
+			}
+			if visited[nxt] {
+				continue
+			}
+			if sub, ok := dfs(nxt, depth+1); ok {
+				return append([]string{cur}, sub...), true
+			}
+		}
+		return nil, false
+	}
+
+	return dfs(start, 0)
+}
+
+func longestDepPathFrom(graph map[string][]string, start string, maxDepth int) []string {
+	best := []string{start}
+	visited := map[string]bool{}
+
+	var dfs func(cur string, depth int, path []string)
+	dfs = func(cur string, depth int, path []string) {
+		if depth > maxDepth {
+			return
+		}
+		if len(path) > len(best) {
+			best = append([]string(nil), path...)
+		}
+		visited[cur] = true
+		for _, nxt := range graph[cur] {
+			if visited[nxt] {
+				continue
+			}
+			dfs(nxt, depth+1, append(path, nxt))
+		}
+		visited[cur] = false
+	}
+
+	dfs(start, 0, []string{start})
+	return best
+}
+
+func reverseCopy(in []string) []string {
+	out := make([]string, len(in))
+	for i := range in {
+		out[len(in)-1-i] = in[i]
+	}
+	return out
+}
+
+func dedupConsecutive(in []string) []string {
+	if len(in) == 0 {
+		return in
+	}
+	out := []string{in[0]}
+	for i := 1; i < len(in); i++ {
+		if normalizeTypeName(in[i]) == normalizeTypeName(out[len(out)-1]) {
+			continue
+		}
+		out = append(out, in[i])
+	}
+	return out
+}
+
+func appendUniqueString(ss []string, s string) []string {
+	for _, item := range ss {
+		if item == s {
+			return ss
+		}
+	}
+	return append(ss, s)
+}
+
+func writeDependencyGraph(out *bytes.Buffer, typ reflect.Type) {
+	root := unwrapPtrType(typ)
+	if root == nil {
+		return
+	}
+
+	type edge struct {
+		from string
+		to   string
+		via  string
+	}
+
+	const maxDepth = 3
+	const maxEdges = 60
+	visited := map[string]bool{}
+	var edges []edge
+
+	var walk func(t reflect.Type, depth int)
+	walk = func(t reflect.Type, depth int) {
+		if t == nil || depth > maxDepth || len(edges) >= maxEdges {
+			return
+		}
+		t = unwrapPtrType(t)
+		if t == nil {
+			return
+		}
+
+		key := fmt.Sprintf("%s@%d", t.String(), depth)
+		if visited[key] {
+			return
+		}
+		visited[key] = true
+
+		switch t.Kind() {
+		case reflect.Struct:
+			for i := 0; i < t.NumField() && len(edges) < maxEdges; i++ {
+				f := t.Field(i)
+				ft := normalizeDependencyType(f.Type)
+				if ft == nil {
+					continue
+				}
+				edges = append(edges, edge{from: t.String(), to: ft.String(), via: f.Name})
+				walk(ft, depth+1)
+			}
+		case reflect.Func:
+			for i := 0; i < t.NumIn() && len(edges) < maxEdges; i++ {
+				it := normalizeDependencyType(t.In(i))
+				if it == nil {
+					continue
+				}
+				edges = append(edges, edge{from: t.String(), to: it.String(), via: fmt.Sprintf("arg%d", i)})
+				walk(it, depth+1)
+			}
+		}
+	}
+
+	walk(root, 0)
+	if len(edges) == 0 {
+		return
+	}
+
+	_, _ = fmt.Fprintln(out, "  dependency_graph:")
+	for _, e := range edges {
+		_, _ = fmt.Fprintf(out, "    - %s --%s--> %s\n", e.from, e.via, e.to)
+	}
+	if len(edges) >= maxEdges {
+		_, _ = fmt.Fprintf(out, "    - ... truncated, max edges=%d\n", maxEdges)
+	}
+}
+
+func normalizeDependencyType(t reflect.Type) reflect.Type {
+	if t == nil {
+		return nil
+	}
+
+	for t.Kind() == reflect.Ptr {
+		t = t.Elem()
+	}
+
+	switch t.Kind() {
+	case reflect.Struct, reflect.Interface, reflect.Func:
+		return t
+	default:
+		return nil
+	}
 }
 
 func unwrapPtrType(typ reflect.Type) reflect.Type {
