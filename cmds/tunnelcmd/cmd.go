@@ -24,6 +24,7 @@ import (
 	"github.com/pubgo/lava/v2/core/tunnel/tunneldebug"
 	"github.com/pubgo/lava/v2/core/tunnel/tunnelgateway"
 	_ "github.com/pubgo/lava/v2/core/tunnel/yamux" // 注册 yamux 传输
+	"github.com/pubgo/lava/v2/internal/dixutil"
 	"github.com/pubgo/lava/v2/pkg/cliutil"
 )
 
@@ -219,7 +220,7 @@ func newGatewayCommand(di *dix.Dix) *redant.Command {
 			// 注册到 debug 界面
 			tunneldebug.SetGateway(gateway)
 
-			params := dix.Inject(di, new(struct {
+			params := dixutil.Inject(di, new(struct {
 				LC       lifecycle.Getter
 				Services []supervisor.Service
 			}))
