@@ -52,6 +52,7 @@ import (
 	"github.com/pubgo/lava/v2/core/metrics/metricbuilder"
 	"github.com/pubgo/lava/v2/core/signals"
 	"github.com/pubgo/lava/v2/core/tracing/tracingbuilder"
+	"github.com/pubgo/lava/v2/internal/dixutil"
 	"github.com/pubgo/lava/v2/pkg/cliutil"
 )
 
@@ -72,7 +73,7 @@ var defaultProviders = []any{
 func New(opts ...dix.Option) *dix.Dix {
 	di := dix.New(append(opts, dix.WithValuesNull())...)
 	for _, p := range defaultProviders {
-		dix.Provide(di, p)
+		dixutil.Provide(di, p)
 	}
 
 	dixdebug.Init(di)
@@ -89,18 +90,18 @@ func Run(di *dix.Dix) {
 		return err
 	})
 
-	dix.Provide(di, versioncmd.New)
-	dix.Provide(di, healthcmd.New)
-	dix.Provide(di, depcmd.New)
-	dix.Provide(di, grpcservercmd.New)
-	dix.Provide(di, httpservercmd.New)
-	dix.Provide(di, schedulercmd.New)
-	dix.Provide(di, tunnelcmd.New)
-	dix.Provide(di, watchcmd.New)
-	dix.Provide(di, curlcmd.New)
-	dix.Provide(di, fileservercmd.New)
-	dix.Provide(di, devproxycmd.New)
-	dix.Inject(di, func(commands []*redant.Command) {
+	dixutil.Provide(di, versioncmd.New)
+	dixutil.Provide(di, healthcmd.New)
+	dixutil.Provide(di, depcmd.New)
+	dixutil.Provide(di, grpcservercmd.New)
+	dixutil.Provide(di, httpservercmd.New)
+	dixutil.Provide(di, schedulercmd.New)
+	dixutil.Provide(di, tunnelcmd.New)
+	dixutil.Provide(di, watchcmd.New)
+	dixutil.Provide(di, curlcmd.New)
+	dixutil.Provide(di, fileservercmd.New)
+	dixutil.Provide(di, devproxycmd.New)
+	dixutil.Inject(di, func(commands []*redant.Command) {
 		app := &redant.Command{
 			Use:      version.Project(),
 			Short:    cliutil.UsageDesc("%s service", version.Project()),

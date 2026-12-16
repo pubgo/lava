@@ -19,6 +19,7 @@ import (
 	"github.com/pubgo/lava/v2/core/tunnel"
 	"github.com/pubgo/lava/v2/core/tunnel/tunnelagent"
 	"github.com/pubgo/lava/v2/core/tunnel/tunneldebug"
+	"github.com/pubgo/lava/v2/internal/dixutil"
 	"github.com/pubgo/lava/v2/pkg/cliutil"
 )
 
@@ -61,7 +62,7 @@ func newAgentCommand(di *dix.Dix) *redant.Command {
 
 			agent := tunnelagent.New(&agentCfg)
 
-			params := dix.Inject(di, new(struct {
+			params := dixutil.Inject(di, new(struct {
 				LC       lifecycle.Lifecycle
 				LCGetter lifecycle.Getter
 				Services []supervisor.Service

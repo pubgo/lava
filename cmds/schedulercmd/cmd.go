@@ -18,6 +18,7 @@ import (
 	"github.com/pubgo/lava/v2/core/tunnel/tunnelagent"
 	"github.com/pubgo/lava/v2/core/tunnel/tunneldebug"
 	_ "github.com/pubgo/lava/v2/core/tunnel/yamux" // 注册 yamux 传输
+	"github.com/pubgo/lava/v2/internal/dixutil"
 	"github.com/pubgo/lava/v2/pkg/cliutil"
 	"github.com/pubgo/lava/v2/servers/https"
 )
@@ -27,8 +28,8 @@ func New(di *dix.Dix) *redant.Command {
 		Use:   "cron",
 		Short: cliutil.UsageDesc("crontab scheduler service %s(%s)", version.Project(), version.Version()),
 		Handler: func(ctx context.Context, i *redant.Invocation) error {
-			di.Provide(schedulerbuilder.NewService)
-			params := dix.Inject(di, new(struct {
+			dixutil.Provide(di, schedulerbuilder.NewService)
+			params := dixutil.Inject(di, new(struct {
 				LC         lifecycle.Getter
 				Scheduler  schedulerbuilder.ResponseParams
 				HTTPParams https.Params
