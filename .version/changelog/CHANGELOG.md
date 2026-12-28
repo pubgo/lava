@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-28
+
+本版本新增 gRPC/HTTP 监听地址可配（默认行为不变），并累积了 v2.3.0 以来的 lint/release 修复与依赖升级。
+
+### Added
+
+- **core/running**: `GrpcListenAddr()`/`HttpListenAddr()` 监听地址约定对齐（`X_ADDR` 全地址优先，否则 `:port`）；新增 `--grpc-addr`/`--http-addr` 全局 flag（env `GRPC_ADDR`/`HTTP_ADDR`，空串按端口派生）；`servers/gatewayserver` 的 gRPC/HTTP listener 改走该约定，监听地址可收紧到回环（#175）
+
+### Fixed
+
+- **lint**: tunnel copy 错误不再被丢弃（`check tunnel copy error instead of discarding`）；被丢弃的 error channel receive 已处理
+- **release**: 不再禁用 changelog，`--release-notes` 可写入 GitHub release body
+
+### Changed
+
+- **deps**: `github.com/pubgo/funk/v2` 升级至 v2.1.0
+- **CI**: pages workflow 构建输入改为 glob 模式
+
 ## [2.3.0] - 2026-09-29
 
 本版本统一 gateway 分发层与 RPC middleware 契约,新增浏览器/Node 侧 JS SDK,**包含两项 breaking changes**(RPC middleware 边界、RPC 指标名)。
