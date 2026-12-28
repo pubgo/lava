@@ -35,6 +35,10 @@ var (
 	HttpPort = redant.Int64Of(lo.ToPtr(int64(8080)))
 	// GrpcPort 是默认 gRPC 监听端口。
 	GrpcPort = redant.Int64Of(lo.ToPtr(int64(50051)))
+	// HttpAddr 是默认 HTTP 监听地址，空串表示按端口派生（:port）。
+	HttpAddr = redant.StringOf(lo.ToPtr(""))
+	// GrpcAddr 是默认 gRPC 监听地址，空串表示按端口派生（:port）。
+	GrpcAddr = redant.StringOf(lo.ToPtr(""))
 	// Project 返回项目名称（来自 buildinfo）。
 	Project = version.Project
 
@@ -118,6 +122,30 @@ var (
 		Envs:        []string{env.Key("server_http_port")},
 		Action: func(val pflag.Value) error {
 			env.Set("server_http_port", val.String())
+			return nil
+		},
+	}
+
+	GrpcAddrFlag = redant.Option{
+		Flag:        "grpc-addr",
+		Description: "service grpc listen addr, e.g. 127.0.0.1:50051; empty derives from --grpc-port",
+		Value:       GrpcAddr,
+		Default:     GrpcAddr.String(),
+		Envs:        []string{env.Key("grpc_addr")},
+		Action: func(val pflag.Value) error {
+			env.Set("grpc_addr", val.String())
+			return nil
+		},
+	}
+
+	HttpAddrFlag = redant.Option{
+		Flag:        "http-addr",
+		Description: "service http listen addr, e.g. 127.0.0.1:8080; empty derives from --http-port",
+		Value:       HttpAddr,
+		Default:     HttpAddr.String(),
+		Envs:        []string{env.Key("http_addr")},
+		Action: func(val pflag.Value) error {
+			env.Set("http_addr", val.String())
 			return nil
 		},
 	}
