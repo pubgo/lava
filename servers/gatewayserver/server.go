@@ -248,16 +248,21 @@ func (s *serviceImpl) init(
 }
 
 func (s *serviceImpl) start(context.Context) error {
+	// 监听地址来自 running.GrpcListenAddr/HttpListenAddr：--grpc-addr/--http-addr
+	// 或 GRPC_ADDR/HTTP_ADDR 覆盖 host:port，否则按端口派生（全网卡）。
+	grpcAddr := running.GrpcListenAddr()
+	httpAddr := running.HttpListenAddr()
+
 	s.log.Info().
-		Int64("grpc-port", running.GrpcPort.Value()).
-		Int64("http-port", running.HttpPort.Value()).
+		Str("grpc_addr", grpcAddr).
+		Str("http_addr", httpAddr).
 		Msg("create network listener")
 
-	grpcLn, err := net.Listen("tcp", fmt.Sprintf(":%d", running.GrpcPort.Value()))
+	grpcLn, err := net.Listen("tcp", grpcAddr)
 	if err != nil {
 		return fmt.Errorf("gateway grpc listen: %w", err)
 	}
-	httpLn, err := net.Listen("tcp", fmt.Sprintf(":%d", running.HttpPort.Value()))
+	httpLn, err := net.Listen("tcp", httpAddr)
 	if err != nil {
 		_ = grpcLn.Close()
 		return fmt.Errorf("gateway http listen: %w", err)

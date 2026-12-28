@@ -12,4 +12,6 @@ func init() {
 	Register(configflags.ConfFlag)
 	Register(running.GrpcPortFlag)
 	Register(running.HttpPortFlag)
+	Register(running.GrpcAddrFlag)
+	Register(running.HttpAddrFlag)
 }
