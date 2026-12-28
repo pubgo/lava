@@ -1,4 +1,4 @@
-module github.com/pubgo/lava/v2
+module github.com/pubgo/lava
 
 go 1.25.0
 

@@ -10,6 +10,7 @@ import (
 	"github.com/pubgo/lava/v2/core/lifecycle"
 	"github.com/pubgo/lava/v2/core/supervisor"
 	"github.com/pubgo/lava/v2/core/supervisor/bootstrap"
+	"github.com/pubgo/lava/v2/internal/dixutil"
 	"github.com/pubgo/lava/v2/pkg/cliutil"
 	"github.com/pubgo/lava/v2/servers/https"
 )
@@ -19,8 +20,8 @@ func New(di *dix.Dix) *redant.Command {
 		Use:   "http",
 		Short: cliutil.UsageDesc("%s http service", version.Project()),
 		Handler: func(ctx context.Context, i *redant.Invocation) error {
-			di.Provide(https.New)
-			params := dix.Inject(di, new(struct {
+			dixutil.Provide(di, https.New)
+			params := dixutil.Inject(di, new(struct {
 				LC       lifecycle.Getter
 				Services []supervisor.Service
 			}))
